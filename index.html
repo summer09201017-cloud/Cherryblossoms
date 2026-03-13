@@ -1,0 +1,502 @@
+﻿<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#111a36">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sakura Trail">
+  <title>Sakura Cursor Trail</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/sakura-192.png">
+  <link rel="apple-touch-icon" href="icons/sakura-192.png">
+  <style>
+    :root {
+      --bg-deep: #0b1021;
+      --bg-mid: #111a36;
+      --bg-soft: #17284b;
+      --ink: #ecf4ff;
+      --muted: #9bb6d9;
+    }
+
+    * { box-sizing: border-box; }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      touch-action: none;
+      overscroll-behavior: none;
+    }
+
+    body {
+      font-family: "Noto Serif TC", "Microsoft JhengHei UI", serif;
+      color: var(--ink);
+      background:
+        radial-gradient(120vmax 80vmax at 12% 10%, #355b8a5c 0%, #355b8a00 65%),
+        radial-gradient(95vmax 72vmax at 86% 16%, #67a9de3b 0%, #67a9de00 70%),
+        radial-gradient(130vmax 110vmax at 50% 120%, #203a6859 0%, #203a6800 72%),
+        linear-gradient(160deg, var(--bg-deep) 0%, var(--bg-mid) 46%, var(--bg-soft) 100%);
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body::before,
+    body::after {
+      content: "";
+      position: fixed;
+      inset: -8%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    body::before {
+      opacity: 0.24;
+      background:
+        radial-gradient(circle at 24% 34%, #ffffff88 0 1px, #0000 2px 100%),
+        radial-gradient(circle at 68% 24%, #cce3ff7a 0 1px, #0000 2px 100%),
+        radial-gradient(circle at 58% 75%, #9ecbff66 0 1.5px, #0000 2.5px 100%);
+      background-size: 240px 240px, 300px 300px, 180px 180px;
+      animation: shimmer 24s linear infinite;
+    }
+
+    body::after {
+      opacity: 0.3;
+      background:
+        radial-gradient(48vmax 30vmax at 22% 82%, #ffffff1f 0%, #ffffff00 74%),
+        radial-gradient(46vmax 26vmax at 82% 24%, #96d4ff21 0%, #96d4ff00 72%);
+      animation: breathe 9s ease-in-out infinite alternate;
+    }
+
+    @keyframes shimmer {
+      from { transform: translate3d(-1.3%, -0.8%, 0) rotate(0deg); }
+      to { transform: translate3d(1.4%, 1.1%, 0) rotate(3deg); }
+    }
+
+    @keyframes breathe {
+      from { transform: scale(1); }
+      to { transform: scale(1.04); }
+    }
+
+    .hint {
+      position: fixed;
+      left: clamp(14px, 2vw, 28px);
+      bottom: clamp(14px, 2.2vw, 26px);
+      z-index: 1;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-size: clamp(12px, 1.2vw, 14px);
+      text-shadow: 0 8px 24px #000a;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="hint">PC: 移動滑鼠 | 手機: 手指滑動畫面</div>
+  <canvas id="sakura-canvas"></canvas>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("sakura-canvas");
+      const ctx = canvas.getContext("2d", { alpha: true });
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const hasPointerEvents = "PointerEvent" in window;
+
+      const MAX_PARTICLES = reducedMotion ? 360 : 980;
+      const GRAVITY = reducedMotion ? 13 : 24;
+      const WIND_STRENGTH = reducedMotion ? 6 : 12;
+      const TAU = Math.PI * 2;
+
+      const particles = [];
+      const pool = [];
+      const sprites = [];
+      const trails = new Map();
+
+      let dpr = 1;
+      let width = window.innerWidth;
+      let height = window.innerHeight;
+
+      const aura = {
+        x: width * 0.5,
+        y: height * 0.5,
+        active: false,
+        ts: performance.now()
+      };
+
+      const palettes = [
+        { tip: "#fff7ff", mid: "#ffcade", base: "#ff9ec0", core: "#ffe3a8" },
+        { tip: "#fff9ff", mid: "#ffc6e2", base: "#f496bc", core: "#ffe9b8" },
+        { tip: "#fff5fb", mid: "#ffbfd5", base: "#ea86ad", core: "#ffd89f" },
+        { tip: "#fffaff", mid: "#ffd7e7", base: "#f1a9c8", core: "#ffe6b0" }
+      ];
+
+      for (let p = 0; p < palettes.length; p += 1) {
+        for (let v = 0; v < 3; v += 1) {
+          sprites.push(createBlossomSprite(palettes[p], v));
+        }
+      }
+
+      function rand(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      function clamp(v, min, max) {
+        return v < min ? min : (v > max ? max : v);
+      }
+
+      function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.floor(width * dpr));
+        canvas.height = Math.max(1, Math.floor(height * dpr));
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function createBlossomSprite(palette, variant) {
+        const sprite = document.createElement("canvas");
+        const size = 120;
+        sprite.width = size;
+        sprite.height = size;
+
+        const g = sprite.getContext("2d");
+        g.translate(size * 0.5, size * 0.5);
+        const unit = 30 + variant * 1.8;
+        g.scale(unit, unit);
+
+        for (let i = 0; i < 5; i += 1) {
+          g.save();
+          g.rotate((TAU * i) / 5 + rand(-0.05, 0.05));
+
+          const petalGradient = g.createLinearGradient(0, -1.15, 0, 0.2);
+          petalGradient.addColorStop(0, palette.tip);
+          petalGradient.addColorStop(0.55, palette.mid);
+          petalGradient.addColorStop(1, palette.base);
+
+          g.beginPath();
+          g.moveTo(0, 0.18);
+          g.bezierCurveTo(0.44, 0.03, 0.58, -0.86, 0, -1.14);
+          g.bezierCurveTo(-0.58, -0.86, -0.44, 0.03, 0, 0.18);
+          g.closePath();
+
+          g.fillStyle = petalGradient;
+          g.fill();
+          g.strokeStyle = "rgba(255,255,255,0.34)";
+          g.lineWidth = 0.045;
+          g.stroke();
+
+          g.globalCompositeOperation = "destination-out";
+          g.beginPath();
+          g.moveTo(-0.11, -1.02);
+          g.quadraticCurveTo(0, -1.22, 0.11, -1.02);
+          g.quadraticCurveTo(0, -0.95, -0.11, -1.02);
+          g.closePath();
+          g.fill();
+          g.globalCompositeOperation = "source-over";
+
+          g.fillStyle = "rgba(255,255,255,0.24)";
+          g.beginPath();
+          g.ellipse(0.09, -0.58, 0.07, 0.26, 0.2, 0, TAU);
+          g.fill();
+          g.restore();
+        }
+
+        g.fillStyle = palette.core;
+        g.beginPath();
+        g.arc(0, 0.04, 0.2, 0, TAU);
+        g.fill();
+
+        g.fillStyle = "rgba(255,255,255,0.58)";
+        g.beginPath();
+        g.arc(0, 0.02, 0.08, 0, TAU);
+        g.fill();
+
+        return sprite;
+      }
+
+      function releaseParticle(index) {
+        const p = particles[index];
+        particles[index] = particles[particles.length - 1];
+        particles.pop();
+        pool.push(p);
+      }
+
+      function spawnBlossom(x, y, speed, direction) {
+        if (particles.length >= MAX_PARTICLES) return;
+
+        const p = pool.pop() || {};
+        const launch = Math.min(340, 36 + speed * 0.24);
+        const angle = direction + Math.PI + rand(-0.9, 0.9);
+
+        p.x = x + rand(-4, 4);
+        p.y = y + rand(-4, 4);
+        p.vx = Math.cos(angle) * launch * rand(0.45, 1.03) + rand(-20, 20);
+        p.vy = Math.sin(angle) * launch * rand(0.35, 0.92) - rand(4, 26);
+        p.life = rand(2.9, 5.2);
+        p.age = 0;
+        p.size = rand(18, 32);
+        p.rotation = rand(0, TAU);
+        p.spin = rand(-2.2, 2.2);
+        p.drag = rand(0.916, 0.965);
+        p.phase = rand(0, TAU);
+        p.flutterAmp = rand(0.08, 0.23);
+        p.flutterHz = rand(1.35, 2.75);
+        p.opacity = rand(0.58, 0.95);
+        p.sprite = sprites[(Math.random() * sprites.length) | 0];
+        particles.push(p);
+      }
+
+      function burstAt(x, y, strength) {
+        const total = clamp(Math.floor((reducedMotion ? 8 : 16) * strength), 4, reducedMotion ? 12 : 24);
+        for (let i = 0; i < total; i += 1) {
+          spawnBlossom(x, y, rand(180, 460) * strength, rand(0, TAU));
+        }
+      }
+
+      function emitTrail(fromX, fromY, toX, toY, dtMs) {
+        const dx = toX - fromX;
+        const dy = toY - fromY;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.5) return;
+
+        const direction = Math.atan2(dy, dx);
+        const speed = (dist / Math.max(8, dtMs)) * 1000;
+        const total = clamp(Math.round(dist * 0.27 + speed * 0.009), 1, reducedMotion ? 10 : 30);
+
+        for (let i = 0; i < total; i += 1) {
+          const t = (i + 1) / total;
+          spawnBlossom(fromX + dx * t, fromY + dy * t, speed, direction);
+        }
+      }
+
+      function windAt(x, y, time, phase) {
+        const longWave = Math.sin(time * 0.56 + y * 0.012 + phase);
+        const shortWave = Math.cos(time * 1.04 + x * 0.007 - phase * 0.68);
+        return (longWave * 0.65 + shortWave * 0.35) * WIND_STRENGTH;
+      }
+
+      function setAura(x, y, now) {
+        aura.x = x;
+        aura.y = y;
+        aura.ts = now;
+        aura.active = true;
+      }
+
+      function beginTrail(id, x, y, now, burstStrength) {
+        trails.set(id, { x, y, t: now });
+        setAura(x, y, now);
+        burstAt(x, y, burstStrength);
+      }
+
+      function moveTrail(id, x, y, now) {
+        const trail = trails.get(id);
+        if (!trail) {
+          beginTrail(id, x, y, now, 0.4);
+          return;
+        }
+
+        emitTrail(trail.x, trail.y, x, y, now - trail.t);
+        trail.x = x;
+        trail.y = y;
+        trail.t = now;
+        setAura(x, y, now);
+      }
+
+      function endTrail(id) {
+        trails.delete(id);
+        if (trails.size === 0) {
+          aura.active = false;
+        }
+      }
+
+      function clearTrails() {
+        trails.clear();
+        aura.active = false;
+      }
+
+      function drawPointerAura(time, nowMs) {
+        const linger = aura.active ? 1 : clamp(1 - (nowMs - aura.ts) / 220, 0, 1);
+        if (linger <= 0) return;
+
+        const r = 18 + Math.sin(time * 2.6) * 3;
+        const auraGradient = ctx.createRadialGradient(aura.x, aura.y, 1, aura.x, aura.y, r);
+        auraGradient.addColorStop(0, "rgba(255,255,255,0.38)");
+        auraGradient.addColorStop(0.55, "rgba(180,220,255,0.16)");
+        auraGradient.addColorStop(1, "rgba(180,220,255,0)");
+
+        ctx.save();
+        ctx.globalAlpha = linger;
+        ctx.fillStyle = auraGradient;
+        ctx.beginPath();
+        ctx.arc(aura.x, aura.y, r, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function onPointerDown(event) {
+        const now = performance.now();
+        beginTrail(`p-${event.pointerId}`, event.clientX, event.clientY, now, 1.28);
+      }
+
+      function onPointerMove(event) {
+        const now = performance.now();
+        const id = `p-${event.pointerId}`;
+
+        if (event.pointerType === "mouse") {
+          if (trails.has(id)) {
+            moveTrail(id, event.clientX, event.clientY, now);
+          } else {
+            beginTrail(id, event.clientX, event.clientY, now, 0.34);
+          }
+          return;
+        }
+
+        if (event.pointerType === "touch" || event.pointerType === "pen") {
+          moveTrail(id, event.clientX, event.clientY, now);
+        }
+      }
+
+      function onPointerEnd(event) {
+        endTrail(`p-${event.pointerId}`);
+      }
+
+      function onTouchStart(event) {
+        if (hasPointerEvents) return;
+        const now = performance.now();
+        for (let i = 0; i < event.changedTouches.length; i += 1) {
+          const t = event.changedTouches[i];
+          beginTrail(`t-${t.identifier}`, t.clientX, t.clientY, now, 1.28);
+        }
+        event.preventDefault();
+      }
+
+      function onTouchMove(event) {
+        if (hasPointerEvents) return;
+        const now = performance.now();
+        for (let i = 0; i < event.changedTouches.length; i += 1) {
+          const t = event.changedTouches[i];
+          moveTrail(`t-${t.identifier}`, t.clientX, t.clientY, now);
+        }
+        event.preventDefault();
+      }
+
+      function onTouchEnd(event) {
+        if (hasPointerEvents) return;
+        for (let i = 0; i < event.changedTouches.length; i += 1) {
+          const t = event.changedTouches[i];
+          endTrail(`t-${t.identifier}`);
+        }
+        event.preventDefault();
+      }
+
+      function animate(now) {
+        const dt = Math.min(0.04, Math.max(0.001, (now - animate.lastTime) * 0.001));
+        animate.lastTime = now;
+        const time = now * 0.001;
+
+        ctx.clearRect(0, 0, width, height);
+        drawPointerAura(time, now);
+
+        for (let i = particles.length - 1; i >= 0; i -= 1) {
+          const p = particles[i];
+          p.age += dt;
+          if (p.age >= p.life) {
+            releaseParticle(i);
+            continue;
+          }
+
+          const progress = p.age / p.life;
+          const wind = windAt(p.x, p.y, time, p.phase);
+          p.vx += wind * dt;
+          p.vy += GRAVITY * dt;
+
+          const damp = Math.pow(p.drag, dt * 60);
+          p.vx *= damp;
+          p.vy *= Math.pow(0.986, dt * 60);
+
+          const flutter = Math.sin(p.phase + p.age * p.flutterHz * TAU) * p.flutterAmp;
+          p.x += (p.vx + flutter * 11) * dt;
+          p.y += p.vy * dt;
+          p.rotation += p.spin * dt + flutter * 0.78;
+
+          if (p.x < -80 || p.x > width + 80 || p.y < -80 || p.y > height + 100) {
+            releaseParticle(i);
+            continue;
+          }
+
+          const fadeIn = clamp(progress / 0.09, 0, 1);
+          const fadeOut = Math.pow(1 - progress, 1.62);
+          const alpha = p.opacity * fadeIn * fadeOut;
+          if (alpha <= 0.012) continue;
+
+          const drawSize = p.size * (1 + 0.14 * (1 - progress));
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rotation);
+          ctx.drawImage(p.sprite, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
+
+          ctx.globalAlpha = alpha * 0.22;
+          ctx.drawImage(
+            p.sprite,
+            -drawSize * 0.46 + 1,
+            -drawSize * 0.45 + 1.6,
+            drawSize * 0.92,
+            drawSize * 0.92
+          );
+          ctx.restore();
+        }
+
+        requestAnimationFrame(animate);
+      }
+      animate.lastTime = performance.now();
+
+      resize();
+      requestAnimationFrame(animate);
+
+      window.addEventListener("resize", resize, { passive: true });
+
+      window.addEventListener("pointerdown", onPointerDown, { passive: true });
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+      window.addEventListener("pointerup", onPointerEnd, { passive: true });
+      window.addEventListener("pointercancel", onPointerEnd, { passive: true });
+      window.addEventListener("mouseleave", clearTrails, { passive: true });
+      window.addEventListener("blur", clearTrails, { passive: true });
+
+      window.addEventListener("touchstart", onTouchStart, { passive: false });
+      window.addEventListener("touchmove", onTouchMove, { passive: false });
+      window.addEventListener("touchend", onTouchEnd, { passive: false });
+      window.addEventListener("touchcancel", onTouchEnd, { passive: false });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) clearTrails();
+      });
+    })();
+  </script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script></body>
+</html>
+
+

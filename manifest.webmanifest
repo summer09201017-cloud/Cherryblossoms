@@ -1,0 +1,24 @@
+﻿{
+  "name": "Sakura Cursor Trail",
+  "short_name": "SakuraTrail",
+  "description": "Sakura particle trail for PC mouse and mobile touch.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1021",
+  "theme_color": "#111a36",
+  "icons": [
+    {
+      "src": "icons/sakura-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/sakura-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
